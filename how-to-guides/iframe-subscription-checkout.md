@@ -47,7 +47,7 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/customers \
 
 ## Step 2: Generate an embed token
 
-Use `POST /api/v1/embed/tokens` with a Bearer token from your Boxful account. The response includes a signed JWT (`token`), an `expires_at` timestamp, and an `iframe_type` echoing the request. **Tokens expire in 30 minutes.** Mint the token as late as possible — the clock starts when you request it, not when the iframe loads, and there is no way to renew it. If it expires, the customer sees an `embed:error` and must restart checkout.
+Use `POST /api/v1/embed/tokens` with a Bearer token from your Boxful account. The response includes a signed token (`token`), an `expires_at` timestamp, and an `iframe_type` echoing the request. **Tokens expire in 30 minutes.** Mint the token as late as possible — the clock starts when you request it, not when the iframe loads, and there is no way to renew it. If it expires, the customer sees an `embed:error` and must restart checkout. The token is signed, not encrypted: anyone holding it can read its claims, so keep it out of logs and treat it as a short-lived credential.
 
 Shared fields:
 
@@ -61,7 +61,7 @@ More detail, routes, and error behavior: [Iframe subscription checkout (technica
 
 ### Subscription checkout
 
-For a **new** subscription checkout, the JWT includes `subscription_cart_id` (the customer’s pending cart).
+For a **new** subscription checkout, the token includes `subscription_cart_id` (the customer’s pending cart).
 
 ```shell
 curl -s -X POST https://<subdomain>.boxful.io/api/v1/embed/tokens \
@@ -76,7 +76,7 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/embed/tokens \
 
 ### Payment method transition
 
-For changing or replacing the **payment method** on an **existing** subscription inside the same iframe flow (e.g. credit card replacement; gateway-specific—**dLocal** is supported for card flows). The JWT includes `subscription_id` and **not** `subscription_cart_id`.
+For changing or replacing the **payment method** on an **existing** subscription inside the same iframe flow (e.g. credit card replacement; gateway-specific—**dLocal** is supported for card flows). The token includes `subscription_id` and **not** `subscription_cart_id`.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
@@ -100,7 +100,7 @@ After the iframe completes `POST /embed/sessions`, the app redirects to `GET /em
 
 ```json
 {
-  "token": "eyJpZnJhbWVfd...",
+  "token": "eyJfcmFpbHMiOnsi...",
   "expires_at": "2025-10-01 20:45:23 -0300",
   "iframe_type": "subscription_checkout"
 }
@@ -155,10 +155,10 @@ Add an iframe pointing to your Boxful subdomain’s embed session entrypoint (`G
 |---|---|---|
 | `embed:token_request` | Iframe loads and has no token yet | Parent must reply with `embed:token` and the token |
 | `embed:token_received` | After parent sends `embed:token` | Confirmation only |
-| `embed:error` | Token missing/expired, invalid account, consumed subscription cart, or invalid transition context | `message` (string) |
+| `embed:error` | Token missing/expired, invalid account, consumed subscription cart, invalid transition context, or an unexpected failure | `code` (string, see [Error codes](#error-codes)), `message` (string) |
 | `subscription:success` | After successful subscription creation | `data`: `id`, `base_plan_id`, `customer_id` |
 | `payment_method_transition:success` | After a successful payment method transition (e.g. new card applied) | `data`: `subscription_id` (integer) |
-| `subscription:error` | Business rule failure (e.g., already has active subscription) | `message` (string) |
+| `subscription:error` | Business rule failure (e.g., already has active subscription) | `code` (string, see [Error codes](#error-codes)), `message` (string) |
 | `embed:subscription_cart:promotion_applied` | BIN lookup resulted in a promotion being applied | `data.promotion_applied` (true), `data.checkout_data` |
 | `embed:subscription_cart:promotion_removed` | BIN changed and promotion was removed | `data.promotion_applied` (false), `data.checkout_data` |
 
@@ -194,15 +194,43 @@ Add an iframe pointing to your Boxful subdomain’s embed session entrypoint (`G
 }
 ```
 
-### Error messages
+### Error codes
 
-| Error message | Description |
-|---|---|
-| Token missing | The token is missing |
-| Expired token | The token has expired |
-| Invalid account | The token's account does not match the request's account |
-| Invalid or consumed subscription cart | The subscription cart is invalid or already processed |
-| Token verification failed | Fallback error |
+Every `embed:error` and `subscription:error` carries a stable `code`. Branch on `code`: `message` is human-readable, may be localized, and may change.
+
+```json
+{
+  "type": "embed:error",
+  "code": "token_expired",
+  "message": "Expired token",
+  "data": {}
+}
+```
+
+**Fresh token** tells you whether minting a new token and reloading the iframe can succeed. **No** means the same request will fail again: show the customer a message, or fix the integration or the account's configuration.
+
+| `code` | Sent as | When | Fresh token |
+|---|---|---|---|
+| `token_missing` | `embed:error` | The iframe received no token. | Yes |
+| `token_expired` | `embed:error` | The token is older than 30 minutes. | Yes |
+| `token_invalid` | `embed:error` | The token is malformed or was not issued by Boxful. | Yes; if it keeps failing, check how the token reaches the iframe |
+| `customer_not_found` | `embed:error` | The token's customer no longer exists. | No |
+| `account_mismatch` | `embed:error` | The token was minted for another account's subdomain. | No |
+| `unsupported_iframe_type` | `embed:error` | The token's `iframe_type` is not one Boxful supports. | No |
+| `iframe_type_mismatch` | `embed:error` | The token was minted for a different `iframe_type` than the page it was sent to. | No |
+| `cart_consumed` | `embed:error` | The token's subscription cart does not exist or was already processed. The checkout may already have completed: check the customer's subscription before retrying. | No |
+| `subscription_not_found` | `embed:error` | Transition: the subscription does not exist on the account, does not belong to the token's customer, or is not the token's subscription. | No |
+| `payment_type_not_accepted` | `embed:error` | Checkout: the account no longer accepts the cart's payment type (only credit card and direct debit can be collected in the iframe). | No |
+| `gateway_not_supported` | `embed:error` | Checkout: the account's default gateway cannot take card payments in the iframe. | No |
+| `checkout_unavailable` | `embed:error` | Checkout: the payment provider couldn't prepare the checkout (a temporary provider failure). | Yes: reload, or retry with a fresh token |
+| `payment_method_transition_not_supported` | `embed:error` | Transition: the subscription's gateway cannot change the card in the iframe. | No |
+| `already_subscribed` | `subscription:error` | The customer already has an active subscription and the account allows only one. | No |
+| `invalid_request` | `embed:error` | The iframe sent a request Boxful could not process: missing or malformed fields, a record outside the token, or an unsupported format. Report it to Boxful. | No |
+| `internal_error` | `embed:error` | Unexpected error in Boxful. It is reported to Boxful automatically. | Yes, once |
+
+An `embed:error` can also arrive after the payment form has loaded: the card form checks the card number for promotions in the background, and that request can fail too (for example, `token_expired` while the customer is typing). Act on the `code` rather than tearing the iframe down on any error, so a customer is not sent away from a form they can still submit.
+
+`payment_type_not_accepted`, `gateway_not_supported` and `payment_method_transition_not_supported` are checked when the iframe loads, because the account's configuration can change after the token is minted. New codes may be added, so treat an unknown `code` as terminal.
 
 ### Promotion messages
 

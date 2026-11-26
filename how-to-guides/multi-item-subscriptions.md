@@ -26,10 +26,9 @@ While the account stays in default **single-item** mode, legacy `PATCH /api/v1/s
 
 Boxful enables multi-plan subscriptions per account. Once enabled:
 
-- `GET /api/v1/subscriptions/:id` and the list endpoint include additive `items[]`
-- Nested `/items` routes become available
+- Nested `/items` routes become available (writes return **403** until then)
 
-When multi-plan subscriptions are not enabled, `items[]` is omitted from responses and nested writes return **403**.
+`GET /api/v1/subscriptions/:id` and the list endpoint always include additive `items[]` (omitted only from nested customer embeds). `subscription.*` webhooks include `items[]` only when the subscription has two or more items.
 
 ## Step 2: Read `items[]` on subscriptions
 
@@ -40,7 +39,7 @@ curl -s https://<subdomain>.boxful.io/api/v1/subscriptions/14039 \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-The response includes top-level `plan_id` (unchanged for backward compatibility) and, when multi-plan subscriptions are enabled, an `items` array:
+The response includes top-level `plan_id` (unchanged for backward compatibility) and an `items` array:
 
 ```json
 {
@@ -53,13 +52,13 @@ The response includes top-level `plan_id` (unchanged for backward compatibility)
       "plan_id": 1,
       "plan_quantity": 0.0,
       "delivery_price_item_id": null,
-      "client_external_reference": null
+      "external_reference": null
     }
   ]
 }
 ```
 
-Nested customer embeds and webhook payloads do **not** include `items[]`. Use the subscription endpoints above.
+Nested customer embeds do **not** include `items[]`. Use the subscription endpoints above. `subscription.*` webhook payloads include `items[]`, same shape, when the subscription has two or more items; single-item webhook payloads are unchanged.
 
 ## Step 3: Adopt nested PATCH for plan changes
 
@@ -72,7 +71,7 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items/
   -d '{ "plan_id": 88 }'
 ```
 
-This processes a new invoiceable cart (`current_version`), same as the legacy parent PATCH — while the account is still in **single-item** write mode. You can also set `client_external_reference`: a stored reference, unique per account, for your own reconciliation.
+This processes a new invoiceable cart (`current_version`), same as the legacy parent PATCH — while the account is still in **single-item** write mode. You can also set `external_reference`: a stored reference, unique per account, for your own reconciliation.
 
 See [Update a subscription item](../reference/subscription-items.md#update-a-subscription-item) for status codes.
 
@@ -86,7 +85,7 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items \
   -H "Content-Type: application/json" \
   -d '{
     "plan_id": 99,
-    "client_external_reference": "kid-b"
+    "external_reference": "kid-b"
   }'
 ```
 
@@ -129,7 +128,7 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/customers \
       "external_reference": "order_98765",
       "subscription_items": [
         { "plan_id": 101, "plan_quantity": 0 },
-        { "plan_id": 202, "client_external_reference": "woo-line-2" }
+        { "plan_id": 202, "external_reference": "woo-line-2" }
       ]
     }
   }'
@@ -171,7 +170,7 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/customers/{customer_id}/su
   -d '{
     "items": [
       { "plan_id": 101, "plan_quantity": 0 },
-      { "plan_id": 202, "client_external_reference": "woo-line-2" }
+      { "plan_id": 202, "external_reference": "woo-line-2" }
     ],
     "payment_type": "individual_payment"
   }'
@@ -191,7 +190,7 @@ After the flip, route plan-line changes through nested routes where supported:
 |---|---|
 | Change `plan_id` / delivery on one item (N>1 subscription) | `PATCH /api/v1/subscriptions/:id/items/:item_id` — processes `current_version` |
 | Change `plan_id` / delivery on one item (N=1 subscription) | `PATCH /api/v1/subscriptions/:id/items/:item_id` — parent PATCH **409** |
-| Update `client_external_reference` | `PATCH /api/v1/subscriptions/:id/items/:item_id` |
+| Update `external_reference` | `PATCH /api/v1/subscriptions/:id/items/:item_id` |
 | Add a plan line | `POST /api/v1/subscriptions/:id/items` |
 | Remove a plan line (not the last one) | `DELETE /api/v1/subscriptions/:id/items/:item_id` |
 | Cancel subscription | `PATCH /api/v1/subscriptions/:id` with `status: cancelled` |
@@ -215,10 +214,14 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items/
 
 The quantity is stored on the item row and propagated to the live invoiceable cart for that item. Preset siblings are unchanged. The parent `plan_quantity` column stays nil on multi-item subscriptions.
 
+After an invoice closes, Boxful resets each metered item's `plan_quantity` to `0` for the next period and sends one `subscription.update` webhook whose `items[]` shows the new quantities. An item whose quantity you reported after the invoice closed keeps it.
+
+On a subscription with two or more items, a nested `PATCH` that changes an item (`plan_quantity`, `plan_id`, `delivery_price_item_id` or `external_reference`) also sends one `subscription.update` webhook with the updated `items[]`, including changes made from the Boxful dashboard. A `PATCH` that changes nothing sends no webhook.
+
 See [Update a subscription item](../reference/subscription-items.md#update-a-subscription-item) for status codes (**409** on non-metered items when N>1).
 
 ## Notes
 
-- **Feature vs write mode:** Multi-plan subscriptions (enabled by Boxful) gates `items[]` reads and nested routes. Multi-item write mode gates whether legacy parent PATCH is allowed.
+- **Feature vs write mode:** Multi-plan subscriptions (enabled by Boxful) gates nested `/items` writes. Multi-item write mode gates whether legacy parent PATCH is allowed.
 - **Disabling multi-plan subscriptions** does not roll back item rows or undo a multi-item write-mode flip.
 - Full field and status-code reference: [Subscription Items](../reference/subscription-items.md#compatibility) and [Subscriptions](../reference/subscriptions.md#multi-item-write-mode).

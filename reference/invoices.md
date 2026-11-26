@@ -21,13 +21,15 @@ An InvoiceItem belongs to an Invoice. These are the individual items that make u
 | `object` | string | Read | Resource type |
 | `amount` | float | Read | - |
 | `base_amount` | float | Read | - |
-| `base_plan_id` | integer | Read | Present when `:multi_plan_subscriptions` is enabled for the account. On plan-backed lines (`item_type` = `Plan`) and on other lines when `subscription_cart_item_id` is set |
+| `base_plan_id` | integer | Read | On plan-backed lines (`item_type` = `Plan`) and on other lines when `subscription_cart_item_id` is set. Omitted when the account has `modo_payload` enabled. |
+| `base_plan_code` | string | Read | Same lines as `base_plan_id`. Omitted when the account has `modo_payload` enabled. |
 | `category` | integer | Read | Valid values: `article`, `flat_fee`, `delivery_price`, `setup_fee`, `per_unit` |
 | `currency` | string | Read | - |
 | `description` | string | Read | - |
 | `discounted_amount` | float | Read | - |
 | `item_type` | string | Read | - |
 | `item_id` | integer | Read | - |
+| `subscription_item_id` | integer \| null | Read | Id of the [subscription item](subscription-items.md) this line bills. Always present (`null` when not applicable), on single-item and multi-item subscriptions alike: use it to map lines to items, especially when two items share a plan. Every line of one item (`flat_fee`, `per_unit`, `delivery_price`, `setup_fee`) carries the same id. `null` on payment-instruction invoices, on lines not linked to an item, and after the item is deleted (the line keeps its other fields; no `invoice.update` webhook is sent for that change). Omitted when the account has `modo_payload` enabled. |
 
 ### Discount
 
@@ -148,12 +150,14 @@ curl -s https://<subdomain>.boxful.io/api/v1/invoices/1 \
       "amount": 90.0,
       "base_amount": 100.0,
       "base_plan_id": 1,
+      "base_plan_code": "default",
       "category": "flat_fee",
       "currency": "ARS",
       "description": "Default plan description",
       "discounted_amount": 10.0,
       "item_type": "Plan",
-      "item_id": 1
+      "item_id": 1,
+      "subscription_item_id": 7
     }
   ],
   "last_attempt_date": null,

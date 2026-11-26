@@ -17,8 +17,9 @@ Subscriptions are created during the checkout process. Therefore, editable field
 | `object` | string | - | Read | Resource type |
 | `amount` | float | `true` | Read | Calculated automatically |
 | `authorized_at` | datetime | - | Read | - |
-| `cancel_on` | date | - | Read/Write (only update) | Scheduled cancellation date. Must be a future date. |
-| `cancellation_reason` | string | - | Write (only update) | Valid values: `debt`, `dissatisfaction`, `other`, `price`, `regret` |
+| `cancel_on` | date | - | Read/Write (only update) | Scheduled cancellation date. Must be a future date. Setting or changing it sends a `subscription.update` webhook. Omitted when the account has `modo_payload` enabled. |
+| `cancellation_reason` | string | - | Read/Write (only update) | Valid values: `debt`, `dissatisfaction`, `other`, `price`, `regret`. A scheduled cancellation keeps the reason given when it was scheduled. Older subscriptions may read `programmed_cancellation`, which is deprecated: it is no longer set and cannot be written; read `cancellation_type` instead. |
+| `cancellation_type` | string | - | Read | How the subscription was cancelled: `immediate` or `end_of_period` (a scheduled `cancel_on` cancellation). `null` while the subscription is not cancelled, and for subscriptions cancelled before this field existed. |
 | `cancelled_at` | datetime | - | Read | - |
 | `complete_date` | date | - | Read | The date a finite subscription was completed |
 | `coupon_id` | integer | - | Write (only update) | - |
@@ -28,13 +29,15 @@ Subscriptions are created during the checkout process. Therefore, editable field
 | `customer_id` | integer | `true` | Read | - |
 | `delivery_price_item_id` | integer | `true` | Write (only update) | - |
 | `external_service` | string | - | Read | Valid options: `MercadoPago`, `PayULatam` |
-| `last_invoice` | json | - | Read | Last Invoice resource |
+| `last_invoice` | json | - | Read | Last Invoice resource: the most recent non-scheduled invoice of the subscription, across plan changes (latest `due_date`, the higher `id` on a tie). `null` until the first invoice is billed. Webhooks and the nested `subscription` of Customers return the same invoice |
 | `next_invoice` | json | - | Read | Next Invoice resource |
 | `metadata` | json | - | Write (only update) | - |
+| `onboarding_status` | string | - | Read/Write (only update) | Valid values: `pending`, `completed`, `rejected`. Defaults to `pending`. Omitted when the account has `modo_payload` enabled. |
+| `payment_method` | json | - | Read | The default payment method the subscription is charged with: a Credit Card resource when `payment_type` is `credit_card`, a Bank Account resource when it is `cbu` (tell them apart by `object`). `null` for the other payment types or when none is stored |
 | `payment_type` | string | `true` | Write (only update) | Valid values: `cbu`, `credit_card`, `individual_payment` |
 | `plan_id` | integer | `true` | Write (only update) | - |
 | `plan_quantity` | integer | - | Write (only update) | - |
-| `items` | array | - | Read | Present when `:multi_plan_subscriptions` is enabled for the account. Additive — top-level `plan_id` / `plan_quantity` / `delivery_price_item_id` stay. Omitted from nested customer embeds and webhook payloads. Each element: `id`, `object` (`SubscriptionItem`), `plan_id`, `plan_quantity`, `delivery_price_item_id`, `client_external_reference`. |
+| `items` | array | - | Read | Included on `GET` list/show and on successful `PATCH`. Additive — top-level `plan_id` / `plan_quantity` / `delivery_price_item_id` stay. Omitted from nested customer embeds. Webhook payloads include it only when the subscription has two or more items. Each element: `id`, `object` (`SubscriptionItem`), `plan_id`, `plan_quantity`, `delivery_price_item_id`, `external_reference`. |
 | `status` | string | `true` | Write (only update) | Valid values: `authorized`, `in_trial`, `paused`, `cancelled`, `completed` |
 | `trial_end` | date | - | Read | Date of free-trial end |
 | `trial_start` | date | - | Read | Date of free-trial start |
@@ -93,7 +96,7 @@ curl -s https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
 
 ###### Example response
 
-When `:multi_plan_subscriptions` is enabled for the account, the payload includes additive `items[]`. Accounts without the flag omit the key; top-level `plan_id` is unchanged in both cases.
+The payload includes additive `items[]` on subscription endpoints. Top-level `plan_id` is unchanged for backward compatibility.
 
 ```json
 {
@@ -103,6 +106,7 @@ When `:multi_plan_subscriptions` is enabled for the account, the payload include
   "authorized_at": "2021-03-29T13:43:32.140-03:00",
   "cancel_on": null,
   "cancellation_reason": null,
+  "cancellation_type": null,
   "cancelled_at": null,
   "complete_date": null,
   "coupon_id": null,
@@ -131,7 +135,8 @@ When `:multi_plan_subscriptions` is enabled for the account, the payload include
         "description": "Description",
         "discounted_amount": 0.0,
         "item_type": "Plan",
-        "item_id": 12
+        "item_id": 12,
+        "subscription_item_id": 1
       }
     ],
     "status": "paid",
@@ -158,7 +163,8 @@ When `:multi_plan_subscriptions` is enabled for the account, the payload include
         "description": "Description",
         "discounted_amount": 0.0,
         "item_type": "Plan",
-        "item_id": 12
+        "item_id": 12,
+        "subscription_item_id": 1
       }
     ],
     "status": "scheduled",
@@ -166,6 +172,26 @@ When `:multi_plan_subscriptions` is enabled for the account, the payload include
     "reason_id": 100
   },
   "metadata": null,
+  "onboarding_status": "pending",
+  "payment_method": {
+    "id": 321,
+    "object": "CreditCard",
+    "brand": "visa",
+    "created_at": "2026-01-15T10:00:00.000-03:00",
+    "customer_id": 14038,
+    "customer_doc_number": "30123456",
+    "customer_doc_type": "DNI",
+    "customer_email": "customer@example.com",
+    "customer_external_reference": "client-14038",
+    "expiration_date": "2028-12-31",
+    "external_service": "MercadoPago",
+    "first_six_digits": "411111",
+    "funding_type": "credit",
+    "last_four_digits": "1234",
+    "payment_method_id": "visa",
+    "status": "active",
+    "updated_at": "2026-01-15T10:00:00.000-03:00"
+  },
   "payment_type": "credit_card",
   "plan_id": 1,
   "plan_quantity": 0,
@@ -176,7 +202,8 @@ When `:multi_plan_subscriptions` is enabled for the account, the payload include
       "plan_id": 1,
       "plan_quantity": 0.0,
       "delivery_price_item_id": null,
-      "client_external_reference": null
+      "external_reference": null,
+      "label": null
     }
   ],
   "status": "authorized",
@@ -238,7 +265,7 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
 
 Returns the updated Subscription resource with `cancelled_at` set and `status` changed to `cancelled`.
 
-To add a plan line, see [Create a subscription item](subscription-items.md#create-a-subscription-item). To change a plan line by item id, see [Update a subscription item](subscription-items.md#update-a-subscription-item). On a one-item subscription while the account is still in **single-item** write mode, nested `plan_id` / `plan_quantity` / `delivery_price_item_id` use this same cart-version write path. `client_external_reference` on the item is a row update and does not process a cart.
+To add a plan line, see [Create a subscription item](subscription-items.md#create-a-subscription-item). To change a plan line by item id, see [Update a subscription item](subscription-items.md#update-a-subscription-item). On a one-item subscription while the account is still in **single-item** write mode, nested `plan_id` / `plan_quantity` / `delivery_price_item_id` use this same cart-version write path. `external_reference` on the item is a row update and does not process a cart.
 
 To remove an item, see [Delete a subscription item](subscription-items.md#delete-a-subscription-item). Deleting the last item returns **422** and does not leave an itemless subscription.
 
@@ -252,8 +279,9 @@ When Boxful enables **multi-item write mode** for your account (one-way), legacy
 }
 ```
 
-- Default is **single-item** write mode: the fields above keep working on this endpoint.
-- **Metered** `plan_quantity` (consumption reporting) is still accepted on this endpoint. On subscriptions with **more than one item**, parent PATCH applies to the sole metered item when there is exactly one (including preset siblings); when **two or more metered items** exist, parent PATCH returns **409**:
+- Default is **single-item** write mode: the fields above keep working on this endpoint for subscriptions with at most one item.
+- On a subscription with **more than one item**, the fields above return the same **409** in either write mode, whether or not multi-plan subscriptions is enabled for your account: a parent PATCH has no single plan line to change. Use [Update a subscription item](subscription-items.md#update-a-subscription-item) instead.
+- **Metered** `plan_quantity` (consumption reporting) is still accepted on this endpoint. On subscriptions with **more than one item** and multi-plan subscriptions enabled, parent PATCH applies to the sole metered item when there is exactly one (including preset siblings); when **two or more metered items** exist, parent PATCH returns **409**:
 
 ```json
 {
@@ -265,4 +293,4 @@ When Boxful enables **multi-item write mode** for your account (one-way), legacy
 
 Use [Update a subscription item](subscription-items.md#update-a-subscription-item) with the target metered item id instead.
 - Metadata, status, coupon, and other non-item fields continue to return **200**.
-- After the flip, plan-line changes use nested [Subscription Items](subscription-items.md) on **one-item** and **multi-item** subscriptions alike: parent PATCH with `plan_id` or `delivery_price_item_id` returns **409**, while nested PATCH on `/items/:item_id` returns **200** and processes a new `current_version`. Metered `plan_quantity` and `client_external_reference` follow the same rules as before the flip on supported routes — see [Compatibility](subscription-items.md#compatibility).
+- After the flip, plan-line changes use nested [Subscription Items](subscription-items.md) on **one-item** and **multi-item** subscriptions alike: parent PATCH with `plan_id` or `delivery_price_item_id` returns **409**, while nested PATCH on `/items/:item_id` returns **200** and processes a new `current_version`. Metered `plan_quantity` and `external_reference` follow the same rules as before the flip on supported routes — see [Compatibility](subscription-items.md#compatibility).

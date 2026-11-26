@@ -70,7 +70,7 @@ An Order created between the period description's `start_date` and `end_date` ma
 | `setup_fee` | boolean | - | Write (only create) | - |
 | `setup_fee_charged_at_free_trial_start` | boolean | - | Write | - |
 | `short_description` | string | `true` | Write | - |
-| `subscription_completes_after_periods` | integer | - | Write (only create) | For finite plans: duration in periods |
+| `subscription_completes_after_periods` | integer | - | Write | For finite plans: duration in periods. Cannot be set on update while a subscription with more than one item uses one of the base plan's plans (see Update) |
 | `trial_period` | integer | - | - | - |
 | `trial_period_unit` | string | - | - | Valid values: `day`, `month` |
 | `unlisted` | boolean | `true` | Write | Whether the BasePlan is visible to customers. Default: false |
@@ -231,6 +231,10 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/base_plans/1 \
 ###### Example response
 
 Returns the updated BasePlan resource.
+
+**Finite plans and multi-item subscriptions:** finite plans cannot be combined with other items. Setting `subscription_completes_after_periods` on a base plan that has none fails while any subscription with more than one item uses one of its plans, in any status except `completed` (cancelled subscriptions can be reactivated and `unselected` ones can still complete checkout). Subscriptions with a single item do not block it.
+
+- `422 Unprocessable Entity` — validation failed. Body includes an `errors` array of messages, e.g. `{ "errors": ["El plan base no puede pasar a ser finito porque lo usan suscripciones con más de un plan, incluidas las canceladas o con el checkout sin terminar. Los planes finitos no se pueden combinar con otros planes."] }`.
 
 ### List all period descriptions from a base plan
 

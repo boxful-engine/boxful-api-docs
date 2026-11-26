@@ -61,7 +61,7 @@ Custom fields allow storing additional information for customers.
 | `metadata` | json | - | Write | - |
 | `phone` | string | `true` if Phone is a required field during checkout | Read/Write | 5-10 digits. No symbols |
 | `phone_country_code` | string | `true` if Phone is a required field during checkout | Read/Write | 1-7 digits, no symbols. E.g: `54`, `1` |
-| `subscription` | json | - | Read | **Deprecated**: The platform now supports multiple subscriptions. Until this key is removed it will return the first subscription. |
+| `subscription` | json | - | Read | **Deprecated**: The platform now supports multiple subscriptions. Until this key is removed it will return the first activated subscription (`null` until there is one), with a reduced set of [subscription](subscriptions.md) fields that includes `cancel_on` and `onboarding_status`. Both are omitted when the account has `modo_payload` enabled; after that setting changes, a customer's response may keep the previous fields until that customer's record next changes. |
 | `tax_id_number` | string | - | Write | - |
 | `tax_id_type` | string | - | Write | - |
 | `terms_accepted_at` | datetime | - | Read | - |
@@ -172,8 +172,10 @@ curl -s https://<subdomain>.boxful.io/api/v1/customers/14038 \
   "subscription": {
     "id": 100,
     "object": "Subscription",
+    "cancel_on": null,
     "last_invoice": { "..." : "..." },
     "next_invoice": { "..." : "..." },
+    "onboarding_status": "pending",
     "payment_type": "credit_card",
     "status": "authorized"
   },
@@ -274,14 +276,7 @@ curl -s https://<subdomain>.boxful.io/api/v1/customers \
   "msgver": "BAh7BzoMdXNlcl9pZGkBsjoPZXhwaXJhdGlvbkkiHjIw...",
   "phone": "12345678",
   "phone_country_code": "54",
-  "subscription": {
-    "id": 169,
-    "object": "Subscription",
-    "last_invoice": null,
-    "next_invoice": null,
-    "payment_type": "credit_card",
-    "status": "unselected"
-  },
+  "subscription": null,
   "tax_id_number": null,
   "tax_id_type": null,
   "terms_accepted_at": null
@@ -298,11 +293,13 @@ When **multi-plan subscriptions** and **multi-item write mode** are both enabled
 | Flipper on, `multi_item_mode` off (`subscription_items` non-empty) | **403** | `Multi-item write mode is not enabled for this account` |
 | `subscription_items: []` | **422** | `subscription_items cannot be empty` |
 | Unknown `coupon_id` in `subscription_cart_attributes` | **422** | `Could not find Coupon with id: …` |
+| Missing or blank `plan_id` on a line | **422** | `Plan is required` |
+| Unknown `plan_id` on a line | **422** | `Could not find Plan with id: …` |
 | Unknown `delivery_price_item_id` on a line | **422** | `Couldn't find DeliveryPriceItem with 'id'=…` |
 | `subscription_items` + legacy plan fields (`subscription_cart_attributes.base_plan_id`, root `plan_id`, or `base_plan_id`) | **422** | `subscription_items cannot be combined with legacy plan fields (plan_id, base_plan_id, or subscription_cart_attributes.base_plan_id); define plan lines in subscription_items only` |
 | `subscription_items` + `subscription_cart_attributes` with **only** `coupon_id` | **200** on success | — |
 
-Line fields match [Create a subscription item](subscription-items.md#create-a-subscription-item). The create is **transactional**: a failed line rolls back the customer and subscription. Item write failures reuse the same HTTP statuses as nested `/items` (for example **422** when `plan_id` is missing, **422** when sibling base plans are incompatible).
+Line fields match [Create a subscription item](subscription-items.md#create-a-subscription-item). The create is **transactional**: a failed line rolls back the customer and subscription. Item write failures reuse the same HTTP statuses as nested `/items` (for example **422** when sibling base plans are incompatible).
 
 After success, `subscription` in the response remains **`null`** until activation. Use the customer's [subscription cart](subscription-carts.md) to read checkout totals. For a full walkthrough see [Multi-Item Subscriptions](../how-to-guides/multi-item-subscriptions.md#step-6-bootstrap-checkout-lines-on-customer-create).
 

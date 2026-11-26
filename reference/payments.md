@@ -137,7 +137,7 @@ This endpoint supports two modes of operation:
 
 1. **Trigger a payment attempt**: When called without a request body, initiates a manual payment attempt for invoices that are eligible for automatic processing.
 
-2. **Create an offline payment**: When called with a `payment` body, creates a manual payment record for payments received outside of the automated system (e.g., cash, bank transfers). Only available for invoices with status `scheduled`, `unpaid`, or `pending`.
+2. **Create an offline payment**: When called with a `payment` body, creates a manual payment record for payments received outside of the automated system (e.g., cash, bank transfers). Only available for invoices with status `scheduled`, `unpaid`, or `pending` that have no approved payment yet: an invoice moves to `paid` a few seconds after its payment is approved, and a second offline payment in that window is rejected.
 
 #### Offline payment fields
 

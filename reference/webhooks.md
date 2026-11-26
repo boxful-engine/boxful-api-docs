@@ -62,13 +62,13 @@ Boxful API currently supports and sends the following events:
 | `refund.created` | A refund was created |
 | `refund.failed` | A refund failed |
 | `subscription.authorized` | A subscription was authorized |
-| `subscription.cancelled` | A subscription was cancelled |
+| `subscription.cancelled` | A subscription was cancelled. `cancellation_type` tells an `immediate` cancellation from an `end_of_period` one, and `cancellation_reason` keeps the reason given when it was scheduled |
 | `subscription.completed` | A subscription was completed |
 | `subscription.created` | A subscription was created |
 | `subscription.in_trial` | A subscription entered trial |
 | `subscription.paused` | A subscription was paused |
 | `subscription.reactivated` | A subscription was reactivated |
-| `subscription.update` | A subscription was updated |
+| `subscription.update` | A subscription was updated, including when its cancellation is scheduled or rescheduled (`cancel_on`) |
 
 ## Webhook structure
 
@@ -79,7 +79,9 @@ Boxful API currently supports and sends the following events:
 | `occurred_at` | Timestamp of when the event occurred |
 | `content` | Key-value pair where the key is the object name and the value is the full resource. E.g., a `customer` key holds a Customer resource. Refer to each resource documentation for the complete payload. |
 
-**Multi-item subscriptions:** `subscription.*` webhook payloads omit `items[]` (same as nested customer embeds). After any subscription webhook, call [Get a subscription](subscriptions.md#get-a-subscription) to read item ids and plan lines — do not rely on top-level `plan_id` alone when a subscription has multiple items. See [Multi-Item Subscriptions](../how-to-guides/multi-item-subscriptions.md).
+**Multi-item subscriptions:** when a subscription has two or more items, `subscription.*` payloads include `items[]`, with the same fields as [Get a subscription](subscriptions.md#get-a-subscription) (`id`, `object`, `plan_id`, `plan_quantity`, `delivery_price_item_id`, `external_reference`). Top-level `plan_id`, `base_plan_id` and `plan_quantity` can be `null` on those subscriptions: read plan lines and quantities from `items[]`. Single-item payloads do not include `items[]` and are unchanged. When a subscription goes back to one item, its next payloads no longer include `items[]`: read its item with Get a subscription.
+
+When an invoice closes, metered items go back to `plan_quantity: 0` for the next period. On a multi-item subscription this sends one `subscription.update` with the reset quantities in `items[]`. Changing an item of a multi-item subscription (through [Update a subscription item](subscription-items.md#update-a-subscription-item) or the dashboard) also sends one `subscription.update` with the updated `items[]`; a request that changes nothing sends none. See [Multi-Item Subscriptions](../how-to-guides/multi-item-subscriptions.md).
 
 ###### Example payload
 
@@ -97,3 +99,5 @@ Boxful API currently supports and sends the following events:
   }
 }
 ```
+
+**Invoice lines:** every line in `invoice_items` (in `invoice.*` payloads and in invoices embedded in other payloads) carries `subscription_item_id`, the id of the subscription item it bills, or `null` when not applicable. Use it to map lines to items on multi-item subscriptions, including two items on the same plan. Omitted when the account has `modo_payload` enabled. See [InvoiceItem](invoices.md#invoiceitem).

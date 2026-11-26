@@ -2,13 +2,13 @@
 
 > **Restricted**: Nested item routes require the `multi_plan_subscriptions` feature. Contact your Boxful representative for access.
 
-A subscription item is one plan line on a subscription (`plan_id`, quantity, delivery, and optional `client_external_reference`). Read `items[]` on [Subscriptions](subscriptions.md#get-a-subscription) when the feature is enabled.
+A subscription item is one plan line on a subscription (`plan_id`, quantity, delivery, and optional `external_reference` and `label`). Read `items[]` on [Subscriptions](subscriptions.md#get-a-subscription) list/show.
 
-On a **single-item** subscription, `plan_id`, `plan_quantity`, and `delivery_price_item_id` use the same write path as [Update a subscription](subscriptions.md#update-a-subscription): a new cart version is processed so the invoiceable cart (`current_version`) moves with the item. `client_external_reference` is stored on the item row and does not process a cart.
+On a **single-item** subscription, `plan_id`, `plan_quantity`, and `delivery_price_item_id` use the same write path as [Update a subscription](subscriptions.md#update-a-subscription): a new cart version is processed so the invoiceable cart (`current_version`) moves with the item. `external_reference` and `label` are stored on the item row and do not process a cart.
 
 When Boxful enables **multi-item write mode** for your account, legacy parent/cart writes (`plan_id`, non-metered `plan_quantity`, `delivery_price_item_id`) on the subscription and cart endpoints return **409**. Use this nested route for plan-line changes on one-item subscriptions — including after the flip, when parent/cart PATCH with those billing fields still returns **409** but nested PATCH returns **200** and processes `current_version`.
 
-On a **multi-item subscription** (more than one item), `plan_id` and `delivery_price_item_id` update that item and process a new invoiceable cart (`current_version`), same as a single-item plan change. Sibling items are not mutated. Sibling-incompatible plans return **422**. **`plan_quantity`** on a **metered** item is allowed — consumption is stored on that item row and propagated to the live invoiceable cart; preset siblings are unchanged. **`plan_quantity`** on a non-metered item returns **409**. `client_external_reference` can still be updated on any item.
+On a **multi-item subscription** (more than one item), `plan_id` and `delivery_price_item_id` update that item and process a new invoiceable cart (`current_version`), same as a single-item plan change. Sibling items are not mutated. Sibling-incompatible plans return **422**. **`plan_quantity`** on a **metered** item is allowed — consumption is stored on that item row and propagated to the live invoiceable cart; preset siblings are unchanged. **`plan_quantity`** on a non-metered item returns **409**. `external_reference` and `label` can still be updated on any item.
 
 - [Compatibility](#compatibility)
 - [Fields](#fields)
@@ -24,24 +24,24 @@ Two account settings work together:
 
 | Setting | Role |
 |---|---|
-| Multi-plan subscriptions (enabled by Boxful) | Required for `items[]` on reads and all nested `/items` routes. |
+| Multi-plan subscriptions (enabled by Boxful) | Required for all nested `/items` write routes. |
 | Multi-item write mode (enabled by Boxful, one-way) | API write contract. Default is **single-item**; Boxful switches your account to **multi-item** when you are ready for 2+ items. |
 
 | Operation | `single_item` write mode | `multi_item` write mode |
 |---|---|---|
-| `GET` subscription `items[]` | Present when multi-plan subscriptions are enabled | Same |
-| `PATCH /subscriptions/:id` with `plan_id` / `delivery_price_item_id` / non-metered `plan_quantity` | Allowed | **409** — use nested `/items` |
+| `GET` subscription `items[]` | Present on list/show | Same |
+| `PATCH /subscriptions/:id` with `plan_id` / `delivery_price_item_id` / non-metered `plan_quantity` | Allowed on N<=1; **409** on N>1 | **409** — use nested `/items` |
 | `POST /subscriptions/:id/items` (first item on itemless sub) | **201** — parent legacy columns hydrated from the sole item; `current_version` moves | Same |
 | `POST /subscriptions/:id/items` (append 2nd item) | **409** — ask Boxful to enable multi-item write mode first | **201** — append only; second item not invoiced until item-level invoicing |
 | `PATCH /subscriptions/:id/items/:id` `plan_id` / `delivery_price_item_id` on N>1 sub | **200** — processes `current_version` for that line | Same |
 | `PATCH /subscriptions/:id/items/:id` metered `plan_quantity` on N>1 sub | **200** on metered item only | Same — **409** on non-metered items |
 | `PATCH /subscriptions/:id` metered `plan_quantity` on N>1 sub | **200** when exactly one metered item; **409** when two or more (message directs to nested `/items`) | Same — use nested `/items/:id` to target a specific metered item |
 | `PATCH /subscriptions/:id/items/:id` `plan_id` / `delivery_price_item_id` on N=1 sub | **200** — processes `current_version` | **200** — same cart-version path as single-item write mode |
-| `PATCH /subscriptions/:id/items/:id` `client_external_reference` on N=1 sub | **200** | **200** |
-| `PATCH` / `POST` `client_external_reference` on N>1 sub | **200** | **200** |
+| `PATCH /subscriptions/:id/items/:id` `external_reference` on N=1 sub | **200** | **200** |
+| `PATCH` / `POST` `external_reference` on N>1 sub | **200** | **200** |
 | `DELETE /subscriptions/:id/items/:id` (last item) | **422** — cancel or change plan instead | Same |
 | Duplicate `plan_id` on one subscription | Not reachable (max 1 item) | Allowed |
-| `client_external_reference` uniqueness | Per account when present | Same |
+| `external_reference` uniqueness | Per account when present | Same |
 
 Do not go live on multi-item billing with 2+ items until Boxful confirms item-level invoicing is enabled for your account.
 
@@ -54,7 +54,8 @@ Do not go live on multi-item billing with 2+ items until Boxful confirms item-le
 | `plan_id` | integer | `true` on create | Read/Write | Must belong to the same account. Required on create. On update, processes a new `current_version` (N=1 and N>1). Sibling-incompatible plans return **422** |
 | `plan_quantity` | float | - | Read/Write | Required to be ≥ 0 when the plan is per-unit. **Metered** consumption: on single-item subscriptions uses the same path as parent PATCH; on multi-item subscriptions allowed only when this item's plan is metered (writes the item row and live cart qty, not the parent column). **409** for non-metered items when the subscription has more than one item |
 | `delivery_price_item_id` | integer | - | Read/Write | Must belong to the same account. Same presence rules as parent PATCH (required when the plan is deliverable). On update, same `current_version` move as `plan_id` |
-| `client_external_reference` | string | - | Read/Write | Unique per account when present. Blank is stored as `null`. Allowed on single-item and multi-item subscriptions |
+| `external_reference` | string | - | Read/Write | Unique per account when present. Blank is stored as `null`. Allowed on single-item and multi-item subscriptions. On write, `client_external_reference` is accepted as an alias (same as subscription/cart parent resources). |
+| `label` | string | - | Read/Write | Human-facing name for the item, for example to tell apart two items on the same plan. Checkout shows it in place of the plan name. Not unique. At most 255 characters (**422** otherwise). Surrounding whitespace is trimmed; blank is stored as `null`. Omit it to leave the current value unchanged. Does not process a cart. |
 
 ## Error responses
 
@@ -112,7 +113,8 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items \
     "plan_id": 88,
     "plan_quantity": 2,
     "delivery_price_item_id": 4,
-    "client_external_reference": "kid-a"
+    "external_reference": "kid-a",
+    "label": "Kid A"
   }'
 ```
 
@@ -125,7 +127,8 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items \
   "plan_id": 88,
   "plan_quantity": 2.0,
   "delivery_price_item_id": 4,
-  "client_external_reference": "kid-a"
+  "external_reference": "kid-a",
+  "label": "Kid A"
 }
 ```
 
@@ -147,6 +150,8 @@ On multi-item subscriptions, `plan_id` and `delivery_price_item_id` write the du
 
 Returns **422** when the item cannot be saved (cancelled subscription, sibling-incompatible plan, validation errors).
 
+**Webhooks:** on a subscription with two or more items, a request that changes the item (`plan_id`, `plan_quantity`, `delivery_price_item_id` or `external_reference`) sends one `subscription.update` [webhook](webhooks.md) whose `items[]` shows the update. A request that changes nothing sends none. On a one-item subscription, webhooks are unchanged: a plan, delivery or quantity change sends the usual `subscription.update` without `items[]`, and an `external_reference`-only change sends none.
+
 ###### Example request (plan change)
 
 ```shell
@@ -157,7 +162,8 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items/
     "plan_id": 88,
     "plan_quantity": 2,
     "delivery_price_item_id": 4,
-    "client_external_reference": "kid-a"
+    "external_reference": "kid-a",
+    "label": "Kid A"
   }'
 ```
 
@@ -179,7 +185,8 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items/
   "plan_id": 88,
   "plan_quantity": 2.0,
   "delivery_price_item_id": 4,
-  "client_external_reference": "kid-a"
+  "external_reference": "kid-a",
+  "label": "Kid A"
 }
 ```
 
@@ -201,7 +208,7 @@ Returns **422** when the subscription is cancelled.
 
 When the delete leaves **one** item, a new invoiceable cart (`current_version`) is processed from the remaining item via `take_subscription_based_cart`. Parent legacy columns (`plan_id`, `delivery_price_item_id`, `plan_quantity`) are repopulated from the surviving item (N=1 shape) as part of that cart sync — not via a legacy `Api::SubscriptionUpdate` write, which remains blocked while the account is in multi-item mode.
 
-When **two or more** items remain, this delete does not process a new `current_version`. Invoices bill from that cart, so a removed item is not re-invoiced until item-level invoicing exists. Until then, scheduled invoicing may fail rather than undercharge.
+When **two or more** items remain on a subscription past checkout, a new `current_version` is processed from the remaining items, so the removed item stops being billed from the next invoice; the scheduled invoice is rebuilt from that cart. Parent legacy columns stay `null`. An `unselected` subscription keeps composing its pending cart instead. The subscription `amount` is recalculated and one `subscription.update` is sent when it changes.
 
 Invoice lines and processed cart links keep their rows; `subscription_item_id` is nullified. This is not an archive.
 

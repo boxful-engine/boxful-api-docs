@@ -22,6 +22,7 @@ For more details refer to our [knowledge base](https://boxful.freshdesk.com/supp
 | `delivery_price_item_id` | integer | - | Write (only update) | - |
 | `payment_type` | string | - | Write (only update) | `credit_card`, `cbu` or `individual_payment`. Limited to the types the account has accepted. |
 | `plan_id` | integer | - | Write (only update) | - |
+| `items` | array | - | Read | Included on `GET`. Each element: `id`, `object` (`SubscriptionCartItem`), `plan_id`, `plan_quantity`, `delivery_price_item_id`, `external_reference`, `label`. |
 | `checkout_data.prices` | object | - | Read | - |
 | `checkout_data.properties` | object | - | Read | - |
 
@@ -101,7 +102,7 @@ Returns the updated SubscriptionCart resource with recalculated `checkout_data.p
 
 When the account is in **multi-item** API mode, legacy cart writes to `plan_id`, `delivery_price_item_id`, or non-metered `plan_quantity` return **409** with `"use /api/v1/subscriptions/:id/items"`. Default **single-item** mode keeps these fields working. **Metered** `plan_quantity` (consumption) is still accepted. See [Update a subscription](subscriptions.md#update-a-subscription) for the full contract.
 
-For **`unselected`** checkout with multi-plan and multi-item write mode enabled, send an **`items`** array on this PATCH (same fields per line as [Create a customer — `subscription_items`](customers.md#create-a-customer-multi-plan-checkout-bootstrap-subscription_items)) to replace placeholder lines with N plan rows before authorize. You can combine `items` with `coupon_id` and `payment_type` in one request. Do not combine `items` with legacy `plan_id` or `base_plan_id`. Unknown or missing `plan_id` on a line returns **422** with `Plan is required`. Alternatively, bootstrap lines on customer create with `subscription_items`, or add lines on an activated subscription via nested `/items`.
+For **`unselected`** checkout with multi-plan and multi-item write mode enabled, send an **`items`** array on this PATCH (same fields per line as [Create a customer — `subscription_items`](customers.md#create-a-customer-multi-plan-checkout-bootstrap-subscription_items)) to replace placeholder lines with N plan rows before authorize. You can combine `items` with `coupon_id` and `payment_type` in one request. Do not combine `items` with legacy `plan_id` or `base_plan_id`. Missing or blank `plan_id` on a line returns **422** with `Plan is required`; unknown `plan_id` returns **422** with `Could not find Plan with id: …` (same as [customer `subscription_items`](customers.md#create-a-customer-multi-plan-checkout-bootstrap-subscription_items)). Alternatively, bootstrap lines on customer create with `subscription_items`, or add lines on an activated subscription via nested `/items`.
 
 ###### Error response
 
