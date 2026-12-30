@@ -28,7 +28,7 @@ Boxful enables multi-plan subscriptions per account. Once enabled:
 
 - Nested `/items` routes become available (writes return **403** until then)
 
-`GET /api/v1/subscriptions/:id` and the list endpoint always include additive `items[]` (omitted only from nested customer embeds). `subscription.*` webhooks include `items[]` only when the subscription has two or more items.
+`GET /api/v1/subscriptions/:id` and the list endpoint always include additive `items[]` (omitted only from nested customer embeds). `subscription.*` webhooks always include it too.
 
 ## Step 2: Read `items[]` on subscriptions
 
@@ -39,7 +39,7 @@ curl -s https://<subdomain>.boxful.io/api/v1/subscriptions/14039 \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-The response includes top-level `plan_id` (unchanged for backward compatibility) and an `items` array:
+The response includes top-level `plan_id` and an `items` array. On a subscription with one item, top-level `plan_id`, `base_plan_id` and `plan_quantity` are returned as before. On a subscription with two or more items they are `null`, because there is no single plan: read each plan from `items[]`.
 
 ```json
 {
@@ -58,7 +58,7 @@ The response includes top-level `plan_id` (unchanged for backward compatibility)
 }
 ```
 
-Nested customer embeds do **not** include `items[]`. Use the subscription endpoints above. `subscription.*` webhook payloads include `items[]`, same shape, when the subscription has two or more items; single-item webhook payloads are unchanged.
+Nested customer embeds do **not** include `items[]`. Use the subscription endpoints above. `subscription.*` webhook payloads always include `items[]`, same shape, so you can read plan lines and item ids from the webhook whether the subscription has one item or several.
 
 ## Step 3: Adopt nested PATCH for plan changes
 
@@ -104,7 +104,7 @@ When your integration is ready for 2+ items, ask Boxful to enable multi-item wri
 
 After the flip, legacy `PATCH /api/v1/subscriptions/:id` with `plan_id`, `delivery_price_item_id`, or non-metered `plan_quantity` returns **409**. The error body directs you to nested `/items`. Use nested PATCH for billing-field changes on one-item and multi-item subscriptions alike — parent PATCH with `plan_id` or `delivery_price_item_id` still returns **409**, but nested PATCH returns **200** and processes `current_version`.
 
-**Pilot billing:** subscriptions with 2+ items are not fully invoiced until item-level billing is enabled. Do not go live on multi-item billing before Boxful confirms readiness.
+**Billing:** while multi-plan subscriptions is enabled, subscriptions with 2+ items are invoiced and charged like any other. Each invoice has one `flat_fee` line per item, and a plan's `setup_fee` is billed once per item; every line carries its item's `subscription_item_id`. See [Invoices](../reference/invoices.md).
 
 ## Step 6: Bootstrap checkout lines on customer create
 
@@ -128,13 +128,13 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/customers \
       "external_reference": "order_98765",
       "subscription_items": [
         { "plan_id": 101, "plan_quantity": 0 },
-        { "plan_id": 202, "external_reference": "woo-line-2" }
+        { "plan_id": 202, "client_external_reference": "woo-line-2" }
       ]
     }
   }'
 ```
 
-Each object in `subscription_items` uses the same fields as [Create a subscription item](../reference/subscription-items.md#create-a-subscription-item). The request is **all-or-nothing**: if any line fails, no customer or subscription rows are persisted.
+See [Create a customer](../reference/customers.md#multi-plan-checkout-bootstrap-subscription_items) for the fields each line takes. The request is **all-or-nothing**: if any line fails, no customer or subscription rows are persisted.
 
 On success the response still includes `msgver` for hosted checkout and **`subscription: null`** until the subscription is activated (unchanged). Use `GET /api/v1/customers/{id}/subscription_cart` to read aggregated `checkout_data.prices` before payment.
 
@@ -170,7 +170,7 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/customers/{customer_id}/su
   -d '{
     "items": [
       { "plan_id": 101, "plan_quantity": 0 },
-      { "plan_id": 202, "external_reference": "woo-line-2" }
+      { "plan_id": 202, "client_external_reference": "woo-line-2" }
     ],
     "payment_type": "individual_payment"
   }'
@@ -180,7 +180,7 @@ Open hosted checkout with the `msgver` from step 1:
 
 `https://<subdomain>.boxful.io/subscription_signups?msgver=<token>`
 
-The customer lands on checkout with the N plan lines from step 2. Same pilot gates and error contract as Step 6.
+The customer lands on checkout with the N plan lines from step 2. Same gates and error contract as Step 6.
 
 ## Step 7: Stop PATCHing top-level `plan_id`
 
@@ -194,6 +194,7 @@ After the flip, route plan-line changes through nested routes where supported:
 | Add a plan line | `POST /api/v1/subscriptions/:id/items` |
 | Remove a plan line (not the last one) | `DELETE /api/v1/subscriptions/:id/items/:item_id` |
 | Cancel subscription | `PATCH /api/v1/subscriptions/:id` with `status: cancelled` |
+| Change the units of a preset per-unit item | `PATCH /api/v1/subscriptions/:id/items/:item_id` with `plan_quantity` (one of the plan's allowed quantities) |
 | Report metered consumption (exactly one metered item on the subscription) | `PATCH /api/v1/subscriptions/:id` with `plan_quantity` (works on N>1 when only one metered line) |
 | Report metered consumption (two or more metered items) | `PATCH /api/v1/subscriptions/:id/items/:item_id` with `plan_quantity` |
 
@@ -216,12 +217,12 @@ The quantity is stored on the item row and propagated to the live invoiceable ca
 
 After an invoice closes, Boxful resets each metered item's `plan_quantity` to `0` for the next period and sends one `subscription.update` webhook whose `items[]` shows the new quantities. An item whose quantity you reported after the invoice closed keeps it.
 
-On a subscription with two or more items, a nested `PATCH` that changes an item (`plan_quantity`, `plan_id`, `delivery_price_item_id` or `external_reference`) also sends one `subscription.update` webhook with the updated `items[]`, including changes made from the Boxful dashboard. A `PATCH` that changes nothing sends no webhook.
+A nested `PATCH` that changes an item (`plan_quantity`, `plan_id`, `delivery_price_item_id`, `external_reference` or `label`) also sends one `subscription.update` webhook with the updated `items[]`, including changes made from the Boxful dashboard. A `PATCH` that changes nothing sends no webhook.
 
-See [Update a subscription item](../reference/subscription-items.md#update-a-subscription-item) for status codes (**409** on non-metered items when N>1).
+See [Update a subscription item](../reference/subscription-items.md#update-a-subscription-item) for status codes (**409** on flat items when N>1).
 
 ## Notes
 
 - **Feature vs write mode:** Multi-plan subscriptions (enabled by Boxful) gates nested `/items` writes. Multi-item write mode gates whether legacy parent PATCH is allowed.
-- **Disabling multi-plan subscriptions** does not roll back item rows or undo a multi-item write-mode flip.
+- **Disabling multi-plan subscriptions** stops the charges of active subscriptions with two or more items: see [Billing](../reference/subscription-items.md#billing). It does not roll back item rows or undo a multi-item write-mode flip.
 - Full field and status-code reference: [Subscription Items](../reference/subscription-items.md#compatibility) and [Subscriptions](../reference/subscriptions.md#multi-item-write-mode).

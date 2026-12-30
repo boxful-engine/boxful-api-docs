@@ -30,6 +30,8 @@ An InvoiceItem belongs to an Invoice. These are the individual items that make u
 | `item_type` | string | Read | - |
 | `item_id` | integer | Read | - |
 | `subscription_item_id` | integer \| null | Read | Id of the [subscription item](subscription-items.md) this line bills. Always present (`null` when not applicable), on single-item and multi-item subscriptions alike: use it to map lines to items, especially when two items share a plan. Every line of one item (`flat_fee`, `per_unit`, `delivery_price`, `setup_fee`) carries the same id. `null` on payment-instruction invoices, on lines not linked to an item, and after the item is deleted (the line keeps its other fields; no `invoice.update` webhook is sent for that change). Omitted when the account has `modo_payload` enabled. |
+| `adjustment_amount` | float | Read | What adjustments took off this line: the sum of its standing adjustment credit notes, `0` when none. Every line satisfies `amount = base_amount - discounted_amount - adjustment_amount`. An adjustment is never a coupon discount: `discounted_amount` does not include it. Omitted when the account has `modo_payload` enabled. |
+| `adjustments` | array | Read | Each adjustment credit note that lowered this line, applied or voided: `credit_note_id`, `status` (`applied` or `voided`; a voided one no longer counts in `adjustment_amount`), `reason` (`billing_error`, `commercial_agreement`, `other`), `amount` (float), `created_at` and `voided_at` (`null` while applied). The merchant's internal note is never included. Adjustments are made in the back office, not through the API, and send no `credit_note.*` webhook: an `invoice.update` reports the new amounts. Omitted when the account has `modo_payload` enabled. |
 
 ### Discount
 
@@ -157,7 +159,9 @@ curl -s https://<subdomain>.boxful.io/api/v1/invoices/1 \
       "discounted_amount": 10.0,
       "item_type": "Plan",
       "item_id": 1,
-      "subscription_item_id": 7
+      "subscription_item_id": 7,
+      "adjustment_amount": 0.0,
+      "adjustments": []
     }
   ],
   "last_attempt_date": null,
@@ -183,8 +187,10 @@ Only `status` changes are supported. Accepted target values are `cancelled` and 
 | `scheduled` | `cancelled` | - |
 | `pending` | `cancelled` | - |
 | `dunning` | `unpaid` | No pending payment resolution |
-| `dunning` | `cancelled` | Only when pending third-party collection |
+| `dunning` | `cancelled` | Only when pending third-party collection, or while a DEBIN waits for the customer's bank (see below) |
 | `unpaid` | `cancelled` | - |
+
+While a charge of the invoice is in progress, the request answers `422` and the invoice stays as it was: retry once the charge has a result. The exception is cancelling an invoice whose DEBIN waits for the customer's bank (see below).
 
 ###### Example request
 
@@ -199,6 +205,8 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/invoices/1 \
 
 Returns the updated Invoice resource.
 
+Cancelling an invoice whose DEBIN is still waiting for the customer's bank answers `202 Accepted` with the invoice still `dunning`: Boxful first cancels the DEBIN at BIND, then cancels the invoice, and an `invoice.update` webhook reports it.
+
 ###### Error responses
 
 ```json
@@ -206,5 +214,8 @@ Returns the updated Invoice resource.
 { "error": "Only 'cancelled' and 'unpaid' status changes are supported" }
 
 // 422 Unprocessable Entity
-{ "errors": { "status": ["cannot transition from current status"] } }
+{ "errors": ["Estado cannot transition from paid to unpaid"] }
+
+// 422 Unprocessable Entity, while a charge of the invoice is in progress
+{ "errors": ["Estado cannot be changed while a charge is in progress"] }
 ```

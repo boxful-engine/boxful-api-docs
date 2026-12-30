@@ -60,6 +60,7 @@ Collection endpoints return paginated results:
 - [Plans](reference/plans.md)
 - [Orders](reference/orders.md)
 - [Credit Cards](reference/credit-cards.md)
+- [Bank Accounts](reference/bank-accounts.md)
 - [Webhooks](reference/webhooks.md)
 
 ## How-To Guides

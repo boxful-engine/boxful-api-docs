@@ -22,7 +22,7 @@ Credit cards are stored payment methods associated with a customer. They are use
 | `first_six_digits` | string | `true` | Write | First six digits of the card number |
 | `funding_type` | string | `true` | Write | Card funding type (e.g., `credit`, `debit`) |
 | `last_four_digits` | string | `true` | Write | Last four digits of the card number |
-| `status` | string | - | Read | `active`, `inactive` (replaced by another card) or `invalidated` (a payment was rejected with a code that makes the card unusable). Only `active` cards are charged. A change sends a `credit_card.update` webhook |
+| `status` | string | - | Read | `active`, `inactive` (replaced by another card) or `invalidated` (a payment was rejected with a code that makes the card unusable). Only `active` cards are charged |
 | `customer_id` | integer | - | Read | Associated customer ID |
 | `customer_doc_number` | string | - | Read | Customer's document number |
 | `customer_doc_type` | string | - | Read | Customer's document type |

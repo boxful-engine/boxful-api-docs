@@ -32,13 +32,24 @@ Custom fields allow storing additional information for customers.
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | The field name |
-| `field_type` | string | Type of field: `string`, `text`, or `date` |
-| `content_string` | string | **DEPRECATED** Value for string type fields |
+| `field_type` | string | Type of field: `string`, `text`, `date`, or `list` (a dropdown list) |
+| `content_string` | string | **DEPRECATED** Value for string and list type fields |
 | `content_text` | string | **DEPRECATED** Value for text type fields |
 | `content_date` | string | **DEPRECATED** Value for date type fields (format: YYYY-MM-DD) |
-| `value` | string/date | Value for string, text, or date type fields |
+| `value` | string/date | Value for string, text, date, or list type fields |
 
 **Note**: When updating custom fields by name, the system will automatically match existing fields or create new ones. The `value` attribute provides a simpler, more consistent API compared to the `content_*` fields and is recommended for new integrations.
+
+#### List fields
+
+A `list` field holds one of the options the merchant set up for it in the console, and its `value` is that option's text.
+
+- When you write a list field, `value` must match one of its **active** options exactly, including case and spaces. Any other value, or an option the merchant archived, is rejected with `422 Unprocessable Entity` and an error naming the field and the value, for example `"Campo personalizado Vendedor: «Juancito» no es una opción activa"`.
+- The `name` of a list field is matched ignoring case: a value sent as `vendedor` is saved in the list `Vendedor`, and read back under that name. If one request sends the same list under several casings, the exact name wins; with no exact name, the last one does. If the customer already holds a value under both `Vendedor` and `vendedor`, only `Vendedor` changes: the other one is still returned, and no later request changes it. Fields of any other type match by exact name, and a name that matches a configured field exactly always goes to that field.
+- A field that is optional or hidden in the checkout also accepts an empty `value`.
+- Omit `field_type`, and it is taken from the field's configuration. If you send it for a new value, it must match: `list` for a list field, also when its `name` comes in another casing, and never `list` for any other field. Otherwise the request is rejected with `422`, for example `"Campo personalizado Vendedor es una lista desplegable: usá el tipo list"`.
+- A customer keeps an option the merchant archived after it was chosen. Sending that same value again in an update is accepted, so you can send back the customer as you read it.
+- A value a customer had before the field became a list (for example, from a deleted field with the same name, in any casing) becomes a list value when you update it, and the new `value` must be an active option.
 
 ## Fields
 
@@ -283,14 +294,24 @@ curl -s https://<subdomain>.boxful.io/api/v1/customers \
 }
 ```
 
-#### Multi-plan checkout bootstrap (`subscription_items`)
+#### Single-plan pending cart (`subscription_cart_attributes`)
 
-When **multi-plan subscriptions** and **multi-item write mode** are both enabled, you can send `subscription_items` inside `customer` to create an **`unselected`** subscription, a **pending** cart, and one or more plan lines in a single request. Omit `subscription_items` to keep the legacy behavior (customer only, or optional `subscription_cart_attributes.base_plan_id` for a single-plan pending cart).
+Send `subscription_cart_attributes.base_plan_id` (and optionally `coupon_id`) inside `customer` to create the customer with an **`unselected`** subscription and a **pending** cart on that base plan's current price.
 
 | Condition | HTTP | `errors[]` |
 |-----------|------|------------|
-| `:multi_plan_subscriptions` off (`subscription_items` non-empty) | **403** | `Multi-plan subscriptions are not enabled for this account` |
-| Flipper on, `multi_item_mode` off (`subscription_items` non-empty) | **403** | `Multi-item write mode is not enabled for this account` |
+| `base_plan_id` of an archived base plan | **422** | `Base plan <id> is archived and cannot be used for new subscriptions` |
+
+No customer is created when the request returns this error. An unknown `base_plan_id` is ignored: the customer is created without a cart.
+
+#### Multi-plan checkout bootstrap (`subscription_items`)
+
+When **multi-plan subscriptions** and **multi-item write mode** are both enabled, you can send `subscription_items` inside `customer` to create an **`unselected`** subscription, a **pending** cart, and one or more plan lines in a single request. Omit `subscription_items` to create the customer only, or a [single-plan pending cart](#single-plan-pending-cart-subscription_cart_attributes) with `subscription_cart_attributes.base_plan_id`.
+
+| Condition | HTTP | `errors[]` |
+|-----------|------|------------|
+| Multi-plan subscriptions not enabled (`subscription_items` non-empty) | **403** | `Multi-plan subscriptions are not enabled for this account` |
+| Multi-plan subscriptions enabled, multi-item write mode not enabled (`subscription_items` non-empty) | **403** | `Multi-item write mode is not enabled for this account` |
 | `subscription_items: []` | **422** | `subscription_items cannot be empty` |
 | Unknown `coupon_id` in `subscription_cart_attributes` | **422** | `Could not find Coupon with id: …` |
 | Missing or blank `plan_id` on a line | **422** | `Plan is required` |
@@ -299,7 +320,7 @@ When **multi-plan subscriptions** and **multi-item write mode** are both enabled
 | `subscription_items` + legacy plan fields (`subscription_cart_attributes.base_plan_id`, root `plan_id`, or `base_plan_id`) | **422** | `subscription_items cannot be combined with legacy plan fields (plan_id, base_plan_id, or subscription_cart_attributes.base_plan_id); define plan lines in subscription_items only` |
 | `subscription_items` + `subscription_cart_attributes` with **only** `coupon_id` | **200** on success | — |
 
-Line fields match [Create a subscription item](subscription-items.md#create-a-subscription-item). The create is **transactional**: a failed line rolls back the customer and subscription. Item write failures reuse the same HTTP statuses as nested `/items` (for example **422** when sibling base plans are incompatible).
+Each line takes `plan_id`, `plan_quantity`, `delivery_price_item_id` and `client_external_reference`, with the rules of [Create a subscription item](subscription-items.md#create-a-subscription-item). `external_reference` and `label` are ignored here: once the subscription is active, set them with [Update a subscription item](subscription-items.md#update-a-subscription-item). The create is **transactional**: a failed line rolls back the customer and subscription. Item write failures reuse the same HTTP statuses as nested `/items` (for example **422** when sibling base plans are incompatible).
 
 After success, `subscription` in the response remains **`null`** until activation. Use the customer's [subscription cart](subscription-carts.md) to read checkout totals. For a full walkthrough see [Multi-Item Subscriptions](../how-to-guides/multi-item-subscriptions.md#step-6-bootstrap-checkout-lines-on-customer-create).
 

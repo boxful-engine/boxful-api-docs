@@ -20,7 +20,7 @@ A Plan belongs to a BasePlan and works as a price version for it. The Plan retri
 | `created_at` | datetime | - | Read | - |
 | `currency` | string | - | Read | - |
 | `metadata` | json | - | Write | - |
-| `per_unit_price` | integer | - | Write | **On update:** rejected if any subscription already uses this plan (any status except `unselected`). |
+| `per_unit_price` | float | - | Write | Price of one unit, in currency units, not cents. Send it as a JSON number. On a metered base plan: greater than 0, with up to 6 decimals; `0.009075` charges 0.9075% of the reported usage, and the total is rounded once, half up. On a per-unit (non-metered) base plan: rounded to the cent. Responses and webhooks return the exact price. **On update:** rejected if any subscription already uses this plan (any status except `unselected`). |
 | `per_unit_price_description` | string | - | Write | - |
 | `per_unit_quantities_configuration` | json | - | Read | Object with `min`, `max`, and `step` (see the three fields below). Returned on read; on **create** you can send either this object under `plan` or the separate `_min` / `_max` / `_step` attributes. |
 | `per_unit_quantities_configuration_min` | float | - | Write | For per-unit (non-metered) base plans: minimum quantity the customer can choose at checkout. |
@@ -144,6 +144,20 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/base_plans/1/plans \
   }'
 ```
 
+###### Example request (metered plan that charges 0.9075% of the usage)
+
+```shell
+curl -s -X POST https://<subdomain>.boxful.io/api/v1/base_plans/2/plans \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": 0,
+    "per_unit_price": 0.009075,
+    "per_unit_price_description": "Comisión 0,75 % + IVA",
+    "start_at": "2026-12-22T00:00:00.000-03:00"
+  }'
+```
+
 ###### Example response
 
 Returns the created Plan resource with its `base_plan`.
@@ -186,4 +200,4 @@ Returns the updated Plan resource (same shape as [Get a plan](#get-a-plan)).
 
 ###### Error responses
 
-- `422 Unprocessable Entity` — validation failed (e.g. locked `amount` / `per_unit_price`, invalid `start_at`, or other model errors). Body includes an `errors` array of messages.
+- `422 Unprocessable Entity` — validation failed (e.g. locked `amount` / `per_unit_price`, a metered `per_unit_price` of 0 or with more than 6 decimals, invalid `start_at`, or other model errors). Body includes an `errors` array of messages.

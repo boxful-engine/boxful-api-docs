@@ -17,7 +17,7 @@ Subscriptions are created during the checkout process. Therefore, editable field
 | `object` | string | - | Read | Resource type |
 | `amount` | float | `true` | Read | Calculated automatically |
 | `authorized_at` | datetime | - | Read | - |
-| `cancel_on` | date | - | Read/Write (only update) | Scheduled cancellation date. Must be a future date. Setting or changing it sends a `subscription.update` webhook. Omitted when the account has `modo_payload` enabled. |
+| `cancel_on` | date | - | Read/Write (only update) | Scheduled cancellation date. Must be a future date, and later than `reactivate_on` when both are set. Setting or changing it sends a `subscription.update` webhook. Omitted when the account has `modo_payload` enabled. |
 | `cancellation_reason` | string | - | Read/Write (only update) | Valid values: `debt`, `dissatisfaction`, `other`, `price`, `regret`. A scheduled cancellation keeps the reason given when it was scheduled. Older subscriptions may read `programmed_cancellation`, which is deprecated: it is no longer set and cannot be written; read `cancellation_type` instead. |
 | `cancellation_type` | string | - | Read | How the subscription was cancelled: `immediate` or `end_of_period` (a scheduled `cancel_on` cancellation). `null` while the subscription is not cancelled, and for subscriptions cancelled before this field existed. |
 | `cancelled_at` | datetime | - | Read | - |
@@ -27,17 +27,20 @@ Subscriptions are created during the checkout process. Therefore, editable field
 | `currency` | string | - | Read | - |
 | `debit_date_attributes` | json | - | Write (only update) | Nested attributes for debit date configuration. Contains `date_type` (string) and `value` (string) fields |
 | `customer_id` | integer | `true` | Read | - |
+| `default_payment_method_id` | integer | - | Write (only update) | Id of one of the customer's [credit cards](credit-cards.md) or [bank accounts](bank-accounts.md). See [Change the payment method](#change-the-payment-method) |
+| `default_payment_method_type` | string | - | Write (only update) | What `default_payment_method_id` identifies: `CreditCard` or `BankAccount`. Always send both fields |
 | `delivery_price_item_id` | integer | `true` | Write (only update) | - |
 | `external_service` | string | - | Read | Valid options: `MercadoPago`, `PayULatam` |
 | `last_invoice` | json | - | Read | Last Invoice resource: the most recent non-scheduled invoice of the subscription, across plan changes (latest `due_date`, the higher `id` on a tie). `null` until the first invoice is billed. Webhooks and the nested `subscription` of Customers return the same invoice |
-| `next_invoice` | json | - | Read | Next Invoice resource |
+| `next_invoice` | json | - | Read | Next Invoice resource: the scheduled invoice of the subscription, `null` when there is none. When an `authorized` or `paused` subscription is cancelled or completed, the `subscription.cancelled` / `subscription.completed` webhook carries the invoice that was scheduled at that moment, still `scheduled`; it is cancelled right after, without an `invoice.update` webhook, and its `due_date` is the end of the current billing period (for a paused subscription, it can be in the past) |
 | `metadata` | json | - | Write (only update) | - |
 | `onboarding_status` | string | - | Read/Write (only update) | Valid values: `pending`, `completed`, `rejected`. Defaults to `pending`. Omitted when the account has `modo_payload` enabled. |
 | `payment_method` | json | - | Read | The default payment method the subscription is charged with: a Credit Card resource when `payment_type` is `credit_card`, a Bank Account resource when it is `cbu` (tell them apart by `object`). `null` for the other payment types or when none is stored |
 | `payment_type` | string | `true` | Write (only update) | Valid values: `cbu`, `credit_card`, `individual_payment` |
 | `plan_id` | integer | `true` | Write (only update) | - |
-| `plan_quantity` | integer | - | Write (only update) | - |
-| `items` | array | - | Read | Included on `GET` list/show and on successful `PATCH`. Additive — top-level `plan_id` / `plan_quantity` / `delivery_price_item_id` stay. Omitted from nested customer embeds. Webhook payloads include it only when the subscription has two or more items. Each element: `id`, `object` (`SubscriptionItem`), `plan_id`, `plan_quantity`, `delivery_price_item_id`, `external_reference`. |
+| `plan_quantity` | integer | - | Write (only update) | A negative number returns `422` on every plan. A request whose `plan_id` moves the subscription to a flat plan ignores the quantity. |
+| `reactivate_on` | date | - | Read/Write (only update) | Scheduled reactivation date of a paused subscription. See [Pause and scheduled reactivation](#pause-and-scheduled-reactivation). Omitted when the account has `modo_payload` enabled. |
+| `items` | array | - | Read | Included on `GET` list/show and on successful `PATCH`. Additive: on a one-item subscription, top-level `plan_id` / `plan_quantity` / `delivery_price_item_id` stay; on a subscription with two or more items they are `null`. Omitted from nested customer embeds. `subscription.*` webhook payloads always include it. Each element: `id`, `object` (`SubscriptionItem`), `plan_id`, `plan_quantity`, `delivery_price_item_id`, `external_reference`, `label`. |
 | `status` | string | `true` | Write (only update) | Valid values: `authorized`, `in_trial`, `paused`, `cancelled`, `completed` |
 | `trial_end` | date | - | Read | Date of free-trial end |
 | `trial_start` | date | - | Read | Date of free-trial start |
@@ -96,7 +99,7 @@ curl -s https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
 
 ###### Example response
 
-The payload includes additive `items[]` on subscription endpoints. Top-level `plan_id` is unchanged for backward compatibility.
+The payload includes additive `items[]` on subscription endpoints. On a one-item subscription, top-level `plan_id` is unchanged for backward compatibility; on a subscription with two or more items, `plan_id`, `base_plan_id` and `plan_quantity` are `null` and the plans are read from `items[]`.
 
 ```json
 {
@@ -195,6 +198,7 @@ The payload includes additive `items[]` on subscription endpoints. Top-level `pl
   "payment_type": "credit_card",
   "plan_id": 1,
   "plan_quantity": 0,
+  "reactivate_on": null,
   "items": [
     {
       "id": 1,
@@ -230,13 +234,24 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/subscriptions \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "subscription": {
-      "customer_id": 14038,
-      "plan_id": 1,
-      "payment_type": "credit_card"
-    }
+    "amount": 1500,
+    "base_plan_id": 1,
+    "card_brand": "visa",
+    "card_external_id": "card-ext-123",
+    "card_funding_type": "credit",
+    "doc_number": "12345678",
+    "email": "ana@example.com",
+    "first_name": "Ana",
+    "gender": "female",
+    "last_four_digits": "4242",
+    "last_name": "García",
+    "payment_external_id": "pay-ext-123"
   }'
 ```
+
+The customer is found by the `external_reference` `<doc_number>-<gender>`, or created with it from the request's customer fields when none exists.
+
+A customer that would not be valid, such as a `doc_number` whose length does not fit its document type in the account's country, returns **422** with the customer's errors in `errors` and creates nothing.
 
 ### Update a subscription
 
@@ -265,9 +280,87 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
 
 Returns the updated Subscription resource with `cancelled_at` set and `status` changed to `cancelled`.
 
+#### Change the payment method
+
+Send one of the customer's payment methods as `default_payment_method_id` and `default_payment_method_type`. Get the id from their [credit cards](credit-cards.md#list-all-credit-cards-from-a-customer) or [bank accounts](bank-accounts.md#list-all-bank-accounts-from-a-customer).
+
+To move a `credit_card` subscription to another card, leave `payment_type` out:
+
+```shell
+curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "subscription": {
+      "default_payment_method_id": 321,
+      "default_payment_method_type": "CreditCard"
+    }
+  }'
+```
+
+To switch a subscription to `cbu`, send `payment_type` too:
+
+```shell
+curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "subscription": {
+      "default_payment_method_id": 512,
+      "default_payment_method_type": "BankAccount",
+      "payment_type": "cbu"
+    }
+  }'
+```
+
+The response is the updated subscription, with the new method in `payment_method`. The change charges nothing: the scheduled invoice is collected with the new method.
+
+- A payment method of another customer returns **422** and changes nothing.
+- Choose an `active` card that has not expired: the request does not validate the card you send.
+- Do not change `payment_type` while the subscription has an invoice in `dunning`: the request is accepted, but that invoice does not follow the change. After a switch to `cbu` it can no longer be collected automatically; after a switch to `individual_payment` it is still charged to the card.
+- A `cbu` subscription cannot be moved directly to a card.
+- To move an `individual_payment` subscription to a card, send the card first, and `"payment_type": "credit_card"` in a second request. `payment_type` is checked against the payment method the subscription already has, so both in one request return **422** with `The customer has no credit card` when that method is not a card.
+
+#### Pause and scheduled reactivation
+
+Pause a subscription with `"status": "paused"`. Send `reactivate_on` in the same request to schedule its reactivation; without it the pause is indefinite.
+
+```shell
+curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/1 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "subscription": {
+      "status": "paused",
+      "reactivate_on": "2026-12-01"
+    }
+  }'
+```
+
+- Only an `authorized` subscription can be paused; otherwise the response is **422**.
+- A subscription with an unresolved charge cannot be paused: an invoice in `dunning`, `pending` or `review`, a charge attempt in progress, or a payment awaiting confirmation. The response is **422**; retry once the charge is resolved. An `unpaid` invoice does not block the pause.
+- No charges are attempted while the subscription is paused.
+- Reactivate a paused subscription with `"status": "authorized"`. The paused span is never billed:
+  - If the last paid period has not ended yet, the next charge is at its end and the billing day does not change.
+  - Otherwise the first charge follows the rules of a new subscription: it is collected in the next daily charge run, or, for fixed-day plans whose first payment is deferred, on the next debit date. Fixed-day plans that charge the first payment immediately are collected in the next daily charge run and then return to their debit date. For monthly plans without a fixed day, the reactivation day becomes the new billing day.
+- `reactivate_on` must be a future date. It is accepted only on a paused subscription or in the request that pauses it; otherwise the response is **422**.
+- While the subscription is paused, send a new `reactivate_on` to move it. Sending `null` does not remove it: reactivate the subscription manually instead.
+- `cancel_on` must be later than `reactivate_on`, whichever of the two is set first; otherwise the response is **422**.
+- Reactivating (`"status": "authorized"`) or cancelling the subscription discards its `reactivate_on`.
+- On the scheduled date, early in the morning (Argentina time) and before that day's charges, the subscription is reactivated with the same rules as a manual reactivation, and the usual `subscription.authorized`, `subscription.reactivated` and `subscription.update` webhooks are sent.
+- Setting or changing `reactivate_on` sends a `subscription.update` webhook.
+
 To add a plan line, see [Create a subscription item](subscription-items.md#create-a-subscription-item). To change a plan line by item id, see [Update a subscription item](subscription-items.md#update-a-subscription-item). On a one-item subscription while the account is still in **single-item** write mode, nested `plan_id` / `plan_quantity` / `delivery_price_item_id` use this same cart-version write path. `external_reference` on the item is a row update and does not process a cart.
 
 To remove an item, see [Delete a subscription item](subscription-items.md#delete-a-subscription-item). Deleting the last item returns **422** and does not leave an itemless subscription.
+
+A change that applies a new version (plan, delivery, coupon, payment type or payment method) and would leave a `credit_card` subscription without a credit card, or a `cbu` subscription without a bank account, returns **422** and changes nothing. To send one, see [Change the payment method](#change-the-payment-method). A subscription still in checkout (`unselected`) can take such a change, or be cancelled, without one, since checkout adds its payment method; the same change moving it to another status needs it. Unless the request sends `payment_type: "credit_card"`, which has [its own error](#change-the-payment-method), the error is:
+
+```json
+{
+  "errors": ["The subscription has no payment method for its payment type"]
+}
+```
 
 #### Multi-item write mode
 

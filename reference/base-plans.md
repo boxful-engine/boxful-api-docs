@@ -62,7 +62,7 @@ An Order created between the period description's `start_date` and `end_date` ma
 | `name` | string | `true` | Write | - |
 | `period` | integer | - | Read | Period component of the periodicity |
 | `period_unit` | string | - | Read | Period unit component of the periodicity |
-| `periodicity` | string | - | Read/Write (only create) | Allowed: `1-week`, `1-month`, `2-month`, `3-month`, `4-month`, `6-month`, `1-year`. Default: `1-month` |
+| `periodicity` | string | - | Read/Write (only create) | Allowed: `1-week`, `1-month`, `2-month`, `3-month`, `4-month`, `6-month`, `1-year`, `2-year`. Default: `1-month` |
 | `pricing_model` | string | - | Read | Valid values: `flat_fee`, `per_unit`. Default: `flat_fee` |
 | `retry_schema` | json | - | Read | RetrySchema associated resource |
 | `return_url` | string | - | Write | Redirect URL after checkout completion |
