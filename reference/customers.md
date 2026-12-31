@@ -316,6 +316,7 @@ When **multi-plan subscriptions** and **multi-item write mode** are both enabled
 | Unknown `coupon_id` in `subscription_cart_attributes` | **422** | `Could not find Coupon with id: …` |
 | Missing or blank `plan_id` on a line | **422** | `Plan is required` |
 | Unknown `plan_id` on a line | **422** | `Could not find Plan with id: …` |
+| `plan_id` of an archived base plan on a line | **422** | `Base plan <id> is archived and cannot be used for new subscriptions` |
 | Unknown `delivery_price_item_id` on a line | **422** | `Couldn't find DeliveryPriceItem with 'id'=…` |
 | `subscription_items` + legacy plan fields (`subscription_cart_attributes.base_plan_id`, root `plan_id`, or `base_plan_id`) | **422** | `subscription_items cannot be combined with legacy plan fields (plan_id, base_plan_id, or subscription_cart_attributes.base_plan_id); define plan lines in subscription_items only` |
 | `subscription_items` + `subscription_cart_attributes` with **only** `coupon_id` | **200** on success | — |

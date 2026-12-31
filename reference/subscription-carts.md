@@ -83,6 +83,8 @@ curl -s https://<subdomain>.boxful.io/api/v1/customers/123456/subscription_cart 
 
 | Param | Type | Required | Notes |
 |---|---|---|---|
+| `base_plan_id` | integer | no | Moves the cart to this base plan's current price. An unknown id returns `404`. An archived base plan returns `422`, unless the cart is already on it. |
+| `plan_id` | integer | no | Moves the cart to this price. A price of an archived base plan returns `422`, unless the cart is already on that base plan. |
 | `payment_type` | string | no | How the subscription will be collected: `credit_card`, `cbu` or `individual_payment`. Only the types the account has accepted are allowed — same set the customer checkout offers. Sending a type the account has not accepted returns `422`. |
 | `plan_quantity` | number | no | Units of a per-unit plan, or the usage of a metered one. A negative number returns `422` on every plan. A request whose `plan_id` moves the cart to a flat plan ignores the quantity. |
 
@@ -103,7 +105,7 @@ Returns the updated SubscriptionCart resource with recalculated `checkout_data.p
 
 When the account is in **multi-item** API mode, legacy cart writes to `plan_id`, `delivery_price_item_id`, or non-metered `plan_quantity` return **409** with `"use /api/v1/subscriptions/:id/items"`. Default **single-item** mode keeps these fields working. **Metered** `plan_quantity` (consumption) is still accepted. See [Update a subscription](subscriptions.md#update-a-subscription) for the full contract.
 
-For **`unselected`** checkout with multi-plan and multi-item write mode enabled, send an **`items`** array on this PATCH (same fields per line as [Create a customer — `subscription_items`](customers.md#multi-plan-checkout-bootstrap-subscription_items)) to replace placeholder lines with N plan rows before authorize. You can combine `items` with `coupon_id` and `payment_type` in one request. Do not combine `items` with legacy `plan_id` or `base_plan_id`. Missing or blank `plan_id` on a line returns **422** with `Plan is required`; unknown `plan_id` returns **422** with `Could not find Plan with id: …` (same as [customer `subscription_items`](customers.md#multi-plan-checkout-bootstrap-subscription_items)). Alternatively, bootstrap lines on customer create with `subscription_items`, or add lines on an activated subscription via nested `/items`.
+For **`unselected`** checkout with multi-plan and multi-item write mode enabled, send an **`items`** array on this PATCH (same fields per line as [Create a customer — `subscription_items`](customers.md#multi-plan-checkout-bootstrap-subscription_items)) to replace placeholder lines with N plan rows before authorize. You can combine `items` with `coupon_id` and `payment_type` in one request. Do not combine `items` with legacy `plan_id` or `base_plan_id`. Missing or blank `plan_id` on a line returns **422** with `Plan is required`; unknown `plan_id` returns **422** with `Could not find Plan with id: …`; a `plan_id` of an archived base plan that the cart is not already on returns **422** with `Base plan <id> is archived and cannot be used for new subscriptions` (same as [customer `subscription_items`](customers.md#multi-plan-checkout-bootstrap-subscription_items)). Alternatively, bootstrap lines on customer create with `subscription_items`, or add lines on an activated subscription via nested `/items`.
 
 Once the checkout has a charge attempt (an invoice or a payment: a rejected card, or a dLocal Go checkout already opened), its plans can no longer be replaced: `items` returns **409** with `Esta suscripción ya tiene un intento de cobro, así que no se pueden cambiar sus planes.`
 
@@ -114,6 +116,14 @@ If the customer finishes the checkout while the request is being processed, the 
 ```json
 {
   "errors": ["payment_type is not accepted by this account"]
+}
+```
+
+Moving the cart to an archived base plan returns **422** and saves none of the request's fields:
+
+```json
+{
+  "errors": ["Base plan 123 is archived and cannot be used for new subscriptions"]
 }
 ```
 

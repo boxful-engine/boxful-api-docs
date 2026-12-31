@@ -7,6 +7,7 @@ Subscriptions are created during the checkout process. Therefore, editable field
   - [List all subscriptions](#list-all-subscriptions)
   - [Get a subscription](#get-a-subscription)
   - [Create a subscription](#create-a-subscription)
+  - [Create a subscription through PicPay](#create-a-subscription-through-picpay)
   - [Update a subscription](#update-a-subscription)
 
 ## Fields
@@ -30,13 +31,13 @@ Subscriptions are created during the checkout process. Therefore, editable field
 | `default_payment_method_id` | integer | - | Write (only update) | Id of one of the customer's [credit cards](credit-cards.md) or [bank accounts](bank-accounts.md). See [Change the payment method](#change-the-payment-method) |
 | `default_payment_method_type` | string | - | Write (only update) | What `default_payment_method_id` identifies: `CreditCard` or `BankAccount`. Always send both fields |
 | `delivery_price_item_id` | integer | `true` | Write (only update) | - |
-| `external_service` | string | - | Read | Valid options: `MercadoPago`, `PayULatam` |
+| `external_service` | string | - | Read | Valid options: `MercadoPago`, `PayULatam`, `PicPay` |
 | `last_invoice` | json | - | Read | Last Invoice resource: the most recent non-scheduled invoice of the subscription, across plan changes (latest `due_date`, the higher `id` on a tie). `null` until the first invoice is billed. Webhooks and the nested `subscription` of Customers return the same invoice |
 | `next_invoice` | json | - | Read | Next Invoice resource: the scheduled invoice of the subscription, `null` when there is none. When an `authorized` or `paused` subscription is cancelled or completed, the `subscription.cancelled` / `subscription.completed` webhook carries the invoice that was scheduled at that moment, still `scheduled`; it is cancelled right after, without an `invoice.update` webhook, and its `due_date` is the end of the current billing period (for a paused subscription, it can be in the past) |
 | `metadata` | json | - | Write (only update) | - |
 | `onboarding_status` | string | - | Read/Write (only update) | Valid values: `pending`, `completed`, `rejected`. Defaults to `pending`. Omitted when the account has `modo_payload` enabled. |
-| `payment_method` | json | - | Read | The default payment method the subscription is charged with: a Credit Card resource when `payment_type` is `credit_card`, a Bank Account resource when it is `cbu` (tell them apart by `object`). `null` for the other payment types or when none is stored |
-| `payment_type` | string | `true` | Write (only update) | Valid values: `cbu`, `credit_card`, `individual_payment` |
+| `payment_method` | json | - | Read | The default payment method the subscription is charged with: a Credit Card resource when `payment_type` is `credit_card`, a Bank Account resource when it is `cbu` (tell them apart by `object`). `null` for the other payment types, `wallet` included, or when none is stored |
+| `payment_type` | string | `true` | Write (only update) | Valid values: `cbu`, `credit_card`, `individual_payment`. A subscription [created through PicPay](#create-a-subscription-through-picpay) reads `wallet`, which cannot be written |
 | `plan_id` | integer | `true` | Write (only update) | - |
 | `plan_quantity` | integer | - | Write (only update) | A negative number returns `422` on every plan. A request whose `plan_id` moves the subscription to a flat plan ignores the quantity. |
 | `reactivate_on` | date | - | Read/Write (only update) | Scheduled reactivation date of a paused subscription. See [Pause and scheduled reactivation](#pause-and-scheduled-reactivation). Omitted when the account has `modo_payload` enabled. |
@@ -227,6 +228,8 @@ The payload includes additive `items[]` on subscription endpoints. On a one-item
 
 > **Restricted**: This endpoint is not available to all accounts. Contact your Boxful representative for access.
 
+The fields depend on the gateway Boxful sets on the account for its API sign-ups. The ones below are for sign-ups already paid with a card. For PicPay, see [Create a subscription through PicPay](#create-a-subscription-through-picpay).
+
 ###### Example request
 
 ```shell
@@ -252,6 +255,69 @@ curl -s -X POST https://<subdomain>.boxful.io/api/v1/subscriptions \
 The customer is found by the `external_reference` `<doc_number>-<gender>`, or created with it from the request's customer fields when none exists.
 
 A customer that would not be valid, such as a `doc_number` whose length does not fit its document type in the account's country, returns **422** with the customer's errors in `errors` and creates nothing.
+
+The subscription and a new card are also validated before saving. These return **422** and create nothing:
+
+- `subscription_external_reference` already used by another subscription of the account, ignoring case.
+- `card_funding_type` other than `debit`, `credit` or `prepaid`, in any case. It is not checked when `card_external_id` is an active card already saved.
+
+### Create a subscription through PicPay
+
+- `POST /api/v1/subscriptions`, on an account whose API sign-ups arrive through PicPay
+
+The subscription starts in a free trial, on the customer's PicPay wallet. Nothing is charged and no invoice is created at sign-up.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `base_plan_id` | integer | `true` | - |
+| `customer_external_reference` | string | `true` | PicPay's user ID, up to 22 characters without the surrounding spaces. The customer is found by it, or created with it |
+| `subscription_external_reference` | string | `true` | PicPay's sign-up ID. Unique in the account, ignoring case and surrounding spaces |
+| `trial_days` | integer | `true` | Length of the free trial: `7` or `30` |
+| `wallet_id` | string | `true` | Token of the customer's wallet. It is never returned |
+| `doc_number` | string | - | CPF |
+| `email` | string | - | Unique in the account. Without it, the customer gets a placeholder address ending in `@nomail.com` |
+| `first_name`, `last_name` | string | - | Each one is filled separately when missing: `Cliente` for the first name, `Picpay` for the last |
+
+The optional fields apply only to a new customer: a returning one keeps the data already stored.
+
+###### Example request
+
+```shell
+curl -s -X POST https://<subdomain>.boxful.io/api/v1/subscriptions \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "base_plan_id": 1,
+    "customer_external_reference": "picpay-user-123",
+    "subscription_external_reference": "picpay-signup-456",
+    "trial_days": 30,
+    "wallet_id": "wallet-token"
+  }'
+```
+
+###### Example response
+
+```json
+{
+  "id": 14039,
+  "object": "Subscription",
+  "status": "in_trial",
+  "trial_end": "2027-02-07",
+  "customer_id": 14038,
+  "customer_external_reference": "picpay-user-123"
+}
+```
+
+`trial_end` is the sign-up date plus `trial_days`. The `subscription.in_trial` webhook carries the same date, with `payment_type: "wallet"` and `payment_method: null`.
+
+###### Errors
+
+Every refused sign-up answers **422** with the reasons in `errors` and creates nothing:
+
+- A required field is missing, `trial_days` is not `7` or `30`, or a value is not valid.
+- `subscription_external_reference` was already used. Sending the same sign-up twice, one after the other or at once, creates one subscription. To read the one already created, [get it](#get-a-subscription) with `?identifier=external_reference`.
+- The customer already has a subscription that is in trial, authorized or paused, unless the account allows several.
+- `wallet_id` or `email` belongs to another customer of the account.
 
 ### Update a subscription
 

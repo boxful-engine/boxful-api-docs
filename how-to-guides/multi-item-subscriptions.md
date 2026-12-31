@@ -215,7 +215,7 @@ curl -s -X PATCH https://<subdomain>.boxful.io/api/v1/subscriptions/14039/items/
 
 The quantity is stored on the item row and propagated to the live invoiceable cart for that item. Preset siblings are unchanged. The parent `plan_quantity` column stays nil on multi-item subscriptions.
 
-After an invoice closes, Boxful resets each metered item's `plan_quantity` to `0` for the next period and sends one `subscription.update` webhook whose `items[]` shows the new quantities. An item whose quantity you reported after the invoice closed keeps it.
+After an invoice closes, Boxful resets each metered item's `plan_quantity` to `0` for the next period and sends one `subscription.update` webhook whose `items[]` shows the new quantities. An item whose quantity you changed after the invoice closed, or after its payment was approved while it was still `scheduled`, keeps it: that quantity is billed whole in the next period. This does not apply to the first metered plan you add to a fixed-plan subscription between that payment and the closing: its quantity is reset. A quantity you change while the invoice is in `dunning`, which includes automatic charges, is reset when it closes.
 
 A nested `PATCH` that changes an item (`plan_quantity`, `plan_id`, `delivery_price_item_id`, `external_reference` or `label`) also sends one `subscription.update` webhook with the updated `items[]`, including changes made from the Boxful dashboard. A `PATCH` that changes nothing sends no webhook.
 
